@@ -4606,10 +4606,26 @@ function notes.select_enter()
     local before = {mark = r.marks[num], note = r.notes[num], inputs = r.inputs[num],
                     by = r.by and r.by[num], touched = r.touched[num], cleared = r.cleared[num]}
     if not notes.on_select(r, shot) then
-        -- a new select: the state, note and inputs were the old one's
-        r.marks[num] = {file = file, mark = false, comp = false}
-        r.notes[num], r.inputs[num] = "", false
-        notes.touch(r, num)
+        -- a new select: each take has its own state, note and inputs. The old
+        -- select's are kept aside for this session, and a take that had some
+        -- (kept aside, or saved) gets them back; any other starts clean
+        r.stash = r.stash or {}
+        r.stash[num] = r.stash[num] or {}
+        local old = notes.select_of(r, shot)
+        if old then
+            r.stash[num][old] = {mark = mark_of(r, shot), comp = notes.comp_of(r, shot), note = notes.of(r, num),
+                                 inputs = notes.inputs_of(r, num), by = notes.by_of(r, num)}
+        end
+        local back = r.stash[num][file]
+        local b = r.base[num]
+        if not back and b and slash(abs_file(r, b.file)) == file then
+            back = {mark = b.mark, comp = b.comp, note = b.note, inputs = b.inputs, by = b.by}
+        end
+        back = back or {}
+        r.marks[num] = {file = file, mark = back.mark or false, comp = back.comp == true}
+        r.notes[num], r.inputs[num] = back.note or "", back.inputs or false
+        r.by = r.by or {}
+        r.by[num] = back.by or false
         r.touched[num], r.cleared[num] = true, nil
     end
     notes.mode = {r = r, num = num, idx = shot.idx, file = file,

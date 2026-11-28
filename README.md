@@ -212,7 +212,7 @@ A shot's file is one named for its shot number: `07.mp4` or `07_v4.mp4`, anywher
 
 Each press swaps that version into the slot, on the same frame (during playback it keeps playing from there, and the sound plays straight through: the cut isn't reloaded, only its picture is replaced), and a note shows where you are (`07 run 12 · 4 / 9`). In a review that's only looking: the shot's select stays what it was until you press `ENTER` on a take, and moving to another shot puts the slot back on its select, so the cut always plays the selects.
 
-**The select: `ENTER`.** The take a shot's entry names is its select: what the review XML plays and what the project's scripts act on. The row's states and the note belong to the select. On it the row shows a green check before the states; on any other take the check is gray (a click on it does what `ENTER` does) and the row greys, `r` / `c` / `a` / `m` say "Enter makes this take the select first", and a line under the row names the select. `ENTER` on a take makes it the select (its state, note and inputs start empty: they were the old select's) and opens select mode.
+**The select: `ENTER`.** The take a shot's entry names is its select: what the review XML plays and what the project's scripts act on. The row's states and the note belong to the select. On it the row shows a green check before the states; on any other take the check is gray (a click on it does what `ENTER` does) and the row greys, `r` / `c` / `a` / `m` say "Enter makes this take the select first", and a line under the row names the select. `ENTER` on a take makes it the select and opens select mode. Each take keeps its own state, note and inputs: a take that had some (saved, or set earlier this session) gets them back, any other starts clean, so a comp or a note never carries over to the take it produced.
 
 **Select mode.** A green bar replaces the row, playing or paused: the select on the left, then four boxes, **depth driver**, **mask driver**, **start frame**, **end frame**, each ticked when set with the take (and frame) it came from under its name, and on the right **Apply** and an **X** (the same as `Esc`). Move anywhere, `LEFT` / `RIGHT` to any shot and `UP` / `DOWN` to any take, and click a box to pin what's on screen as that input for the select's next run (a click on a box already set for what's on screen unpins it; set for another take, it moves here). The keys do the same:
 
@@ -261,7 +261,7 @@ Setting re-roll or re-circulate opens a box under the row (a final has no notes:
 
 Typing replaces a selection. Copy and paste move a note between shots: copy it in one shot's box, `n` on the other shot, paste.
 
-The note shows under the row and is saved in the shot's `note`. The state and note belong to the select: looking at other takes leaves them alone, and making another take the select (`ENTER`) clears them.
+The note shows under the row and is saved in the shot's `note`. The state and note belong to the select: looking at other takes leaves them alone, and making another take the select (`ENTER`) sets them aside with that take.
 
 The project's scripts act on these on save and print the next step for each marked shot (`to reroll: …`); those lines go to mpv's log, and onto a card only when something went wrong.
 
