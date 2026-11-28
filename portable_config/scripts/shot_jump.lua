@@ -625,7 +625,7 @@ local function build_assembly(xml_path, seq)
             if (c.how == "walked" or c.chosen) and ri then
                 label, label_color = rung_label(ri, num_text), nil   -- say what is really playing
             end
-            shots[#shots + 1] = {t = t, len = len, idx = i, name = c.name, retired = rejected,
+            shots[#shots + 1] = {t = t, len = len, idx = i, name = c.name, retired = rejected, seg = segs[#segs],
                                  missing = is_missing, play = c.resolved,
                                  label = label, label_color = label_color, num_text = num_text,
                                  detail = ri and not rejected and not is_missing and not ri.retired
@@ -2163,6 +2163,7 @@ mp.observe_property("time-pos", "number", function()
             mp.commandv("loadfile", state.path, "replace")
             return
         end
+        slack.show_takes()   -- the new shot's picture: its pick, or the file's own
     elseif i then
         slack.here = {xml = asm.xml, idx = i}
     end
@@ -2509,39 +2510,98 @@ end
 -- assembly is rebuilt on the reload. Nothing is written, and in a review it is
 -- only looked at: Enter makes a take the shot's select.
 -- Swap the picks in without reloading the XML, so the sound plays on without a
--- break: the cut is built again with the picks and its picture added as a video
--- track that replaces the one showing (same timeline, so it stays in sync); the
--- audio never stops. False when that can't be done (the caller reloads instead).
+-- break and the picture changes at once. The cut is built again with the picks
+-- (labels, the row, what Save writes) and the picture comes from slack.show_takes.
+-- False when that can't be done (the caller reloads instead).
 function slack.swap_in_place(asm)
-    if not asm or asm ~= state.assembly or encoding then return false end
+    if not asm or asm ~= state.assembly or encoding or not slack.main_play then return false end
     local text = read_file(asm.xml)
     local seq = text and parse_xmeml(text, dir_of(asm.xml))
     local nasm = seq and build_assembly(asm.xml, seq)
-    if not nasm then return false end
-    local vedl = nasm.edl:match("^(edl://.-);!new_stream") or nasm.edl
-    local before = {}
-    for _, t in ipairs(mp.get_property_native("track-list") or {}) do
-        if t.type == "video" then before[t.id] = true end
-    end
-    mp.commandv("video-add", vedl, "select", "take")
-    local tid
-    for _, t in ipairs(mp.get_property_native("track-list") or {}) do
-        if t.type == "video" and not before[t.id] then tid = t.id end
-    end
-    if not tid then return false end
-    if slack.swap_tid and slack.swap_tid ~= tid then mp.commandv("video-remove", tostring(slack.swap_tid)) end
-    slack.swap_tid = tid
+    if not nasm or #nasm.shots ~= #asm.shots then return false end
     nasm.url, nasm.generated = asm.url, asm.generated
     state.assembly, state.shots, state.fps = nasm, nasm.shots, nasm.fps
     if review_loaded then review_loaded(nasm) end
     browse = nil
     local lp = slack.loop
     if lp and lp.xml == nasm.xml and nasm.shots[lp.idx] then slack.set_loop(nasm.shots[lp.idx]) end
+    slack.show_takes(true)
     render(true)
     return true
 end
--- a real reload starts clean: no added picture track to replace
-mp.register_event("start-file", function() slack.swap_tid = nil end)
+
+-- The picture for the shot on screen. The file as loaded (vid slack.main_vid)
+-- shows what each slot played then (slack.main_play); a slot now showing another
+-- take gets a one-file video track instead: that take in its slot and a cheap
+-- black stand-in elsewhere, so only one file is opened and the switch is
+-- immediate. Called on a swap and whenever the shot on screen changes.
+function slack.show_takes(force)
+    local asm = state.assembly
+    local i = asm and slack.main_play and current_shot_index()
+    local sh = i and asm.shots[i]
+    if not sh then return end
+    local want = (sh.play and slack.main_play[i] ~= sh.play) and sh.seg or nil
+    local cur = slack.light
+    if want and cur and cur.seg == want and cur.idx == i and not force then return end
+    if not want then
+        if cur then
+            mp.set_property_number("vid", slack.main_vid)
+            mp.commandv("video-remove", tostring(cur.tid))
+            slack.light = nil
+        end
+        return
+    end
+    if cur and cur.seg == want and cur.idx == i then return end
+    local total = 0
+    for _, x in ipairs(asm.shots) do total = math.max(total, x.t + x.len) end
+    -- the stand-in elsewhere: the same take again (mpv opens a file once however
+    -- often a cut uses it), cut into pieces no longer than its slot
+    local src, from = want:match("^(%%%d+%%.-),start=([%-%d%.]+),")
+    if src then
+        local n = tonumber(src:match("^%%(%d+)%%"))
+        src = src:sub(1, #tostring(n) + 2 + n)
+    end
+    local function gap(len)
+        local out = {}
+        while len > 0.0005 do
+            local l = math.min(len, sh.len)
+            out[#out + 1] = src .. ",start=" .. from .. ",length=" .. num(l)
+            len = len - l
+        end
+        return table.concat(out, ";")
+    end
+    if not src then return end
+    local parts = {}
+    if sh.t > 0.0005 then parts[#parts + 1] = gap(sh.t) end
+    parts[#parts + 1] = want
+    if total - (sh.t + sh.len) > 0.0005 then parts[#parts + 1] = gap(total - (sh.t + sh.len)) end
+    local before = {}
+    for _, t in ipairs(mp.get_property_native("track-list") or {}) do
+        if t.type == "video" then before[t.id] = true end
+    end
+    mp.commandv("video-add", "edl://" .. table.concat(parts, ";"), "select", "take")
+    local tid
+    for _, t in ipairs(mp.get_property_native("track-list") or {}) do
+        if t.type == "video" and not before[t.id] then tid = t.id end
+    end
+    if not tid then return end
+    if cur then mp.commandv("video-remove", tostring(cur.tid)) end
+    slack.light = {idx = i, seg = want, tid = tid}
+    -- an added track starts reading from its beginning: a seek to where we are
+    -- takes it straight there instead of decoding everything before the shot
+    local pos = mp.get_property_number("time-pos")
+    if pos then mp.commandv("seek", string.format("%.6f", pos), "absolute+exact") end
+end
+
+-- each load: what the file itself shows in each slot, and its picture track
+mp.register_event("file-loaded", function()
+    slack.light, slack.main_play = nil, nil
+    local asm = state.assembly
+    if not asm then return end
+    slack.main_play = {}
+    for i, x in ipairs(asm.shots) do slack.main_play[i] = x.play end
+    slack.main_vid = mp.get_property_number("vid") or 1
+end)
 
 local function choose_version(asm, shot, path, note, pos)
     picks[asm.xml] = picks[asm.xml] or {}
