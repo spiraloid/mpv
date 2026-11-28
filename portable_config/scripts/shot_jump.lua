@@ -2302,7 +2302,9 @@ end
 -- (instant), else ask macOS (drag.pointer, a few tenths of a second)
 function drag.pointer_on(hits)
     local m = mp.get_property_native("mouse-pos")
-    if m and m.hover and hits(m) then return m end
+    -- only while it's fresh: a pointer mpv last heard of a while ago can sit on
+    -- the button next door (a click on end frame ticking start frame)
+    if m and m.hover and drag.moved_at and mp.get_time() - drag.moved_at < 0.6 and hits(m) then return m end
     return drag.pointer()
 end
 
@@ -2379,6 +2381,7 @@ update_hover = function(m)
 end
 
 mp.observe_property("mouse-pos", "native", function(_, m)
+    drag.moved_at = mp.get_time()
     if B.box_move then B.box_move(m) end   -- a drag in the note box
     update_hover(m)
 end)
@@ -2727,19 +2730,24 @@ function slack.place_frames(r, num, inputs)
     for k, v in pairs(inputs) do
         local c = {}
         for kk, vv in pairs(v) do c[kk] = vv end
-        if c.grab then
-            local data = read_file(c.grab)
+        if (k == "start" or k == "end") and not c.png and c.file then
             local name = num .. "_" .. k .. ".png"
             local cdir, pass = slack.frames_pass(r.shots)
             if cdir and exists(utils.join_path(pass, name)) then cdir, pass = slack.frames_pass(r.shots, true) end
             local dest = pass and utils.join_path(pass, name)
-            if data and dest and write_file(dest, data) then
+            -- the pinned frame, decoded from the take itself by a quiet mpv
+            local res = dest and mp.command_native({name = "subprocess", playback_only = false,
+                capture_stdout = true, capture_stderr = true,
+                args = {mpv_binary(), "--no-config", "--msg-level=all=error", "--aid=no", "--sid=no",
+                        "--hr-seek=yes", "--start=" .. string.format("%.4f", (c.at or 0) + 0.001),
+                        "--frames=1", "--ovc=png", "--o=" .. dest, "--", native_seps(slash(r.root) .. "/" .. c.file)}})
+            if res and res.status == 0 and exists(dest) then
                 c.png = slash(dest):sub(#slash(r.root) + 2)
             else
                 osd("could not place " .. name .. " in the frames folder", 4)
             end
-            c.grab = nil
         end
+        c.grab, c.at = nil, nil
         out[k] = c
     end
     return out
@@ -4474,7 +4482,8 @@ local function clear_choice()
     -- until it's saved, the select shows as the newest version (the project's rule then decides)
     r.marks[shot.num] = {file = slash(top or shot.xml_orig or shot.play or ""), mark = false}
     if top and slash(top) ~= slash(shot.play or "") then
-        choose_version(asm, shot, top, "choice cleared: " .. rung_label(rung_info(top), shot.num_text))
+        choose_version(asm, shot, top, "choice cleared: " .. rung_label(rung_info(top), shot.num_text),
+                       mp.get_property_number("time-pos"))   -- a change that sticks: built into the cut
     else
         if picks[asm.xml] then picks[asm.xml][shot.num] = nil end
         osd("choice cleared", 1.5)
@@ -4647,6 +4656,23 @@ function notes.mode_apply()
     osd(m.label .. " is the select" .. (notes.inputs_of(m.r, m.num) and ", with its inputs" or "") ..
         "   (Ctrl+S saves)", 3)
     render(true)
+    notes.rebuild_picture()
+end
+
+-- A take swap shows its picture from an added one-file track, which is fine for
+-- looking but switches track (and seeks) at the cut when playback runs into that
+-- shot: a few frames of the old take pop in. Once a change sticks (Apply, x),
+-- the XML is loaded again with the picks in it, at the same spot.
+function notes.rebuild_picture()
+    local asm = state.assembly
+    if not asm or not slack.main_play then return end
+    for i, x in ipairs(asm.shots) do
+        if x.play ~= slack.main_play[i] then
+            pending_action = {kind = "choose", xml = asm.xml, pos = mp.get_property_number("time-pos") or 0}
+            mp.commandv("loadfile", state.path, "replace")
+            return
+        end
+    end
 end
 
 function notes.mode_cancel()
@@ -4782,12 +4808,10 @@ function notes.pin(kind, kind_only)
     if cur and cur.file == file and cur.frame == frame then
         ins[kind] = nil; set(ins); osd(kind .. " frame unpinned", 1.5); return
     end
-    local dir = mp.command_native({"expand-path", "~~/cache"})
-    if not mkdir_p(dir) then osd("could not make mpv's cache folder", 3); return end
-    local grab = utils.join_path(dir, string.format("pin-%s-%s-%d.png", m.num, kind, os.time()))
-    mp.commandv("screenshot-to-file", grab, "video")
-    if not exists(grab) then osd("could not grab the frame", 3); return end
-    ins[kind] = {file = file, frame = frame, grab = grab}
+    -- just where it is (instant); the picture itself is taken from the take on save.
+    -- at: seconds into the file, for the grab
+    local cfps = (clip and clip.fps and clip.fps > 0) and clip.fps or fps
+    ins[kind] = {file = file, frame = frame, at = (clip and clip["in"] or 0) / cfps + off / fps}
     local off = clear_conflicts(ins, kind)
     set(ins)
     osd(string.format("%s frame for %s: %s, frame %d%s", kind, m.num, what, frame, off), 3)
