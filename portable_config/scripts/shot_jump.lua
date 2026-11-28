@@ -2545,9 +2545,13 @@ function slack.show_takes(force)
     if want and cur and cur.seg == want and cur.idx == i and not force then return end
     if not want then
         if cur then
+            -- back to the file's own picture; switching track can leave mpv at the
+            -- end of the file, so seek back to where we are
+            local pos = mp.get_property_number("time-pos")
             mp.set_property_number("vid", slack.main_vid)
             mp.commandv("video-remove", tostring(cur.tid))
             slack.light = nil
+            if pos then mp.commandv("seek", string.format("%.6f", pos), "absolute+exact") end
         end
         return
     end
