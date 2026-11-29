@@ -2740,7 +2740,7 @@ function slack.place_frames(r, num, inputs)
                 capture_stdout = true, capture_stderr = true,
                 args = {mpv_binary(), "--no-config", "--msg-level=all=error", "--aid=no", "--sid=no",
                         "--hr-seek=yes", "--start=" .. string.format("%.4f", (c.at or 0) + 0.001),
-                        "--frames=1", "--ovc=png", "--o=" .. dest, "--", native_seps(slash(r.root) .. "/" .. c.file)}})
+                        "--frames=1", "--ovc=png", "--vf=format=fmt=rgb24", "--o=" .. dest, "--", native_seps(slash(r.root) .. "/" .. c.file)}})
             if res and res.status == 0 and exists(dest) then
                 c.png = slash(dest):sub(#slash(r.root) + 2)
             else
