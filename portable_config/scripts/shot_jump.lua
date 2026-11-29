@@ -2722,6 +2722,30 @@ function slack.frames_pass(shots, fresh)
     return cdir, pass
 end
 
+-- One frame of a take as a standard PNG: decoded from the file itself by a quiet
+-- mpv at `at` seconds, 8-bit RGB, no alpha. Never a screenshot: the GPU renderer
+-- hands back 16-bit RGBA (alpha at 92% on these takes) through its own colour
+-- handling. Every frame the review writes (Ctrl+S, a pinned frame on save) comes here.
+function slack.grab_frame(src, at, dest)
+    local res = mp.command_native({name = "subprocess", playback_only = false,
+        capture_stdout = true, capture_stderr = true,
+        args = {mpv_binary(), "--no-config", "--msg-level=all=error", "--aid=no", "--sid=no",
+                "--hr-seek=yes", "--start=" .. string.format("%.4f", (at or 0) + 0.001),
+                "--frames=1", "--ovc=png", "--vf=format=fmt=rgb24", "--o=" .. dest, "--", native_seps(src)}})
+    return res and res.status == 0 and exists(dest)
+end
+
+-- Seconds into the playing file of the frame showing (as notes.pin works it out)
+function slack.frame_at(asm, shot)
+    local clip = asm.seq.video[shot.idx]
+    local fps = asm.fps or 24
+    local pos = mp.get_property_number("time-pos") or shot.t
+    local n = math.max(1, math.floor(shot.len * fps + 0.5))
+    local off = math.min(n - 1, math.max(0, math.floor((pos - shot.t) * fps + 0.5)))
+    local cfps = (clip and clip.fps and clip.fps > 0) and clip.fps or fps
+    return (clip and clip["in"] or 0) / cfps + off / fps
+end
+
 -- On save: a pinned start / end frame (grabbed into mpv's cache when it was
 -- pinned) goes into the frames rung as the select's NN_start.png / NN_end.png,
 -- where the next run picks it up. Returns the inputs as saved (png: where it went)
@@ -2735,13 +2759,8 @@ function slack.place_frames(r, num, inputs)
             local cdir, pass = slack.frames_pass(r.shots)
             if cdir and exists(utils.join_path(pass, name)) then cdir, pass = slack.frames_pass(r.shots, true) end
             local dest = pass and utils.join_path(pass, name)
-            -- the pinned frame, decoded from the take itself by a quiet mpv
-            local res = dest and mp.command_native({name = "subprocess", playback_only = false,
-                capture_stdout = true, capture_stderr = true,
-                args = {mpv_binary(), "--no-config", "--msg-level=all=error", "--aid=no", "--sid=no",
-                        "--hr-seek=yes", "--start=" .. string.format("%.4f", (c.at or 0) + 0.001),
-                        "--frames=1", "--ovc=png", "--vf=format=fmt=rgb24", "--o=" .. dest, "--", native_seps(slash(r.root) .. "/" .. c.file)}})
-            if res and res.status == 0 and exists(dest) then
+            -- the pinned frame, decoded from the take itself
+            if dest and slack.grab_frame(slash(r.root) .. "/" .. c.file, c.at, dest) then
                 c.png = slash(dest):sub(#slash(r.root) + 2)
             else
                 osd("could not place " .. name .. " in the frames folder", 4)
@@ -2763,6 +2782,9 @@ local function save_frame()
     local n = math.floor(shot.len * asm.fps + 0.5)
     local which = f <= 0 and "start" or (f >= n - 1 and "end" or nil)
     if not which then return plain() end
+    local src = shot.file or shot.play                -- the take showing, decoded for the frame (grab_frame)
+    if not src then return plain() end
+    local at = slack.frame_at(asm, shot)
     if o.preview then   -- look only: beside the XML (as the plain snapshot is), never into the frames rung
         local base, out = ri.num .. "_" .. which, nil
         for i = 1, 999 do
@@ -2770,8 +2792,7 @@ local function save_frame()
             out = utils.join_path(dir_of(asm.xml), name)
             if not exists(out) then break end
         end
-        mp.commandv("screenshot-to-file", out, "video")
-        if exists(out) then osd("saved " .. name_of(out) .. " beside " .. name_of(asm.xml), 2.5)
+        if slack.grab_frame(src, at, out) then osd("saved " .. name_of(out) .. " beside " .. name_of(asm.xml), 2.5)
         else osd("could not save " .. name_of(out), 3) end
         return
     end
@@ -2780,8 +2801,7 @@ local function save_frame()
     local name = ri.num .. "_" .. which .. ".png"
     local out = utils.join_path(pass, name)
     if exists(out) then osd(name .. " is already in " .. name_of(pass) .. "; not replaced", 3); return end
-    mp.commandv("screenshot-to-file", out, "video")
-    if exists(out) then osd("saved " .. name_of(cdir) .. "/" .. name_of(pass) .. "/" .. name, 2.5)
+    if slack.grab_frame(src, at, out) then osd("saved " .. name_of(cdir) .. "/" .. name_of(pass) .. "/" .. name, 2.5)
     else osd("could not save " .. name, 3) end
 end
 
