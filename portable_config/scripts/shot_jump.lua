@@ -1404,6 +1404,7 @@ local function jump_to(i)
     -- an assembly stops on the shot, so Up / Down and the marks act on the shot
     -- on screen instead of wherever playback has rolled on to
     if state.assembly then mp.set_property_bool("pause", true) end
+    slack.jumped = {t = slack.target(s), at = mp.get_time()}   -- where a jump is headed (show_takes)
     mp.commandv("seek", tostring(slack.target(s)), "absolute+exact")
     if state.assembly then
         osd(string.format("%d/%d  %s", i, #state.shots, s.name or ""), 1)
@@ -2538,6 +2539,14 @@ end
 -- take gets a one-file video track instead: that take in its slot and a cheap
 -- black stand-in elsewhere, so only one file is opened and the switch is
 -- immediate. Called on a swap and whenever the shot on screen changes.
+-- Where playback is, for the seeks below: right after a jump, mpv's position can
+-- still read the shot it left (the seek hasn't landed), so the jump's own target
+function slack.where()
+    local j = slack.jumped
+    if j and mp.get_time() - j.at < 1.5 then return j.t end
+    return mp.get_property_number("time-pos")
+end
+
 function slack.show_takes(force)
     local asm = state.assembly
     local i = asm and slack.main_play and current_shot_index()
@@ -2550,7 +2559,7 @@ function slack.show_takes(force)
         if cur then
             -- back to the file's own picture; switching track can leave mpv at the
             -- end of the file, so seek back to where we are
-            local pos = mp.get_property_number("time-pos")
+            local pos = slack.where()
             mp.set_property_number("vid", slack.main_vid)
             mp.commandv("video-remove", tostring(cur.tid))
             slack.light = nil
@@ -2596,7 +2605,7 @@ function slack.show_takes(force)
     slack.light = {idx = i, seg = want, tid = tid}
     -- an added track starts reading from its beginning: a seek to where we are
     -- takes it straight there instead of decoding everything before the shot
-    local pos = mp.get_property_number("time-pos")
+    local pos = slack.where()
     if pos then mp.commandv("seek", string.format("%.6f", pos), "absolute+exact") end
 end
 
